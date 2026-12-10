@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Tile picker's picture of the Grok Bot Tile: Talk, two pinned Bots, All Bots. No real Bot names. -->
+<!-- The Tile picker's picture of the Grok Wear Tile: Talk, two pinned Bots, All Bots. No real Bot names. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="192dp" android:height="192dp" android:viewportWidth="408" android:viewportHeight="408">
  <path android:fillColor="#000000" android:pathData="M204,0a204,204 0,1 1,0 408a204,204 0,1 1,0 -408z"/>
  <path android:fillColor="#8D8D93" android:pathData="M176,76h56a6,6 0,0 1,0 12h-56a6,6 0,0 1,0 -12z"/>
