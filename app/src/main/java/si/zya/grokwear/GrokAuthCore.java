@@ -130,7 +130,11 @@ final class GrokAuthCore {
     JSONObject poll() throws Exception {
         JSONObject request;String epoch,id;
         synchronized(LOCK) {
-            JSONObject root=pendingRoot();
+            JSONObject root;
+            // A sandbox start that couldn't reach Grok leaves the sign-in as it was: report the sign-in, not the
+            // network. Grok refusing the account still stands.
+            try{root=pendingRoot();}
+            catch(GrokCore.Failure joined){if(!OFFLINE.equals(joined.code))throw joined;root=store.read();}
             JSONObject login=root.optJSONObject("login");
             if(login==null)return stateOf(root);
             if(expired(login)){root.remove("login");store.write(root);throw failure("Grok sign-in expired. Start a new sign-in.");}
@@ -236,7 +240,10 @@ final class GrokAuthCore {
         try {
         Reply response;
         try {response=invoke(BOOTSTRAP,request);}
-        catch(Exception e) {clearNonRotating(epoch,id);throw e;}
+        catch(Exception e) {clearNonRotating(epoch,id);
+            // Lost on the way (the watch went offline, or its network switched mid-request): a network problem, not
+            // one with the sign-in. Callers waiting on this request hear the same.
+            GrokCore.Failure lost=offline();synchronized(LOCK){flight.failure=lost;}throw lost;}
         synchronized(LOCK) {
             JSONObject root=active(epoch,id);
             // This operation is read/bootstrap, not a rotating-token request: it may be asked again.
@@ -428,6 +435,14 @@ final class GrokAuthCore {
                 network=secret(body,key);break;
             }
             if(!network.isEmpty())headers.put("x-anyrun-network-token",network);
+            // Boxes routed by port instead (Grok, November 2026): without a network token, the gateway's port token
+            // goes in x-anyrun-port-token, as Grok Bot desktop 1.2.0 sends it. Without it the router answers 404.
+            else for(String key:new String[]{"gatewayPortToken","gateway_port_token"}) {
+                if(!body.has(key)||body.isNull(key))continue;
+                Object raw=body.opt(key);
+                if(raw instanceof String&&((String)raw).isEmpty())continue;
+                headers.put("x-anyrun-port-token",secret(body,key));break;
+            }
         }
         return GrokCore.validateConfig(new JSONObject().put("gatewayUrl",url).put("gatewayToken",token).put("headers",headers));
     }
@@ -508,6 +523,9 @@ final class GrokAuthCore {
         if(!flight.succeeded)throw flight.failure!=null?copyFailure(flight.failure):bootstrapBusy();
         return pendingRoot();
     }
+    /** The code of a sandbox start that couldn't reach Grok; shown in the Bot list as "(offline)". */
+    static final String OFFLINE="offline";
+    static GrokCore.Failure offline(){return new GrokCore.Failure("Couldn’t reach Grok. Check the watch’s connection, then try again.",false,OFFLINE);}
     private static GrokCore.Failure bootstrapBusy() {
         return failure("Grok is still connecting or could not finish connecting. Try again shortly. No message was sent.");
     }
