@@ -107,7 +107,7 @@ public final class GrokTileService extends TileService {
         }
         for(int i=0;i<chips.size();i++){if(i>0)column.addContent(new LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6)).build());column.addContent(chips.get(i));}
         return new PrimaryLayout.Builder(device).setResponsiveContentInsetEnabled(true)
-            .setPrimaryLabelTextContent(new Text.Builder(context,"Grok").setTypography(Typography.TYPOGRAPHY_CAPTION1).setColor(argb(SECONDARY)).build())
+            .setPrimaryLabelTextContent(new Text.Builder(context,"Grok Wear").setTypography(Typography.TYPOGRAPHY_CAPTION1).setColor(argb(SECONDARY)).build())
             .setContent(column.build())
             .setPrimaryChipContent(new CompactChip.Builder(context,picked.optBoolean("signedIn")?"All Bots":"Open",open(context,"list",null),device).setChipColors(secondary).build())
             .build();
