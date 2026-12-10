@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
         previewMedia=preview&&getIntent().getBooleanExtra("preview_media",false);
         if(BuildConfig.DEBUG&&getIntent().hasExtra("assist_dry_run"))getSharedPreferences("grokwear_ui",MODE_PRIVATE).edit().putBoolean("assist_dry_run",getIntent().getBooleanExtra("assist_dry_run",false)).apply();
         // Real launches show a blank frame until the saved sign-in is read, never a flash of "Sign in".
-        if(!preview){botName="Your Bot";screen="launch";getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);account=new BotAccount(this);
+        if(!preview){botName="Your Bot";screen="launch";applyScreenshots();account=new BotAccount(this);
             // A notification tap opens its Bot once; reopening from recents or after a restart doesn't replay it.
             if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0){pendingOpenBot=openBotExtra(getIntent());noteReply(getIntent());noteAssist(getIntent());}
             // Debug builds: emulator tests open Settings without touching Home, whose Talk button starts a real call.
@@ -1907,6 +1907,10 @@ public final class MainActivity extends Activity {
         catch(Exception unavailable){image.setContentDescription("QR code unavailable");return most;}
     }
     /** Settings → Big face in calls. On by default. Off keeps the small face and live captions. */
+    /** Settings → Screenshots: allowed by default; off sets FLAG_SECURE, which also keeps the app out of screen casting and the recent apps preview. */
+    private boolean screenshotsAllowed(){try{return getSharedPreferences("grokwear_ui",MODE_PRIVATE).getBoolean("allow_screenshots",true);}catch(RuntimeException unavailable){return true;}}
+    private void setScreenshotsAllowed(boolean on){try{getSharedPreferences("grokwear_ui",MODE_PRIVATE).edit().putBoolean("allow_screenshots",on).apply();}catch(RuntimeException ignored){}applyScreenshots();}
+    private void applyScreenshots(){if(preview||screenshotsAllowed())getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
     private boolean bigFace(){try{return getSharedPreferences("grokwear_ui",MODE_PRIVATE).getBoolean("big_face_calls",true);}catch(RuntimeException unavailable){return true;}}
     private void setBigFace(boolean on){try{getSharedPreferences("grokwear_ui",MODE_PRIVATE).edit().putBoolean("big_face_calls",on).apply();}catch(RuntimeException ignored){}}
     private void openSettings(){settingsReturnScreen=screen.equals("ready")||screen.equals("done")?"ready":"bots";screen="settings";render();}
@@ -1927,6 +1931,8 @@ public final class MainActivity extends Activity {
         switchRow("Assistant button",button?"Hold the watch’s assistant button to call "+target:"Off. Turn on to hold the assistant button (the crown on Pixel Watch) to call "+target,button,R.drawable.ic_m_sparkle,()->toggleButton());
         if(Look.dynamicAvailable()||preview){boolean colors=Look.watchColors(this);
             switchRow("Watch colors",colors?"Matches your watch face":"Grok Wear’s own blue",colors,R.drawable.ic_m_palette,()->{Look.setWatchColors(this,!colors);render();GrokTileService.refresh(this);});}
+        boolean shots=screenshotsAllowed();
+        switchRow("Screenshots",shots?"Allowed in Grok Wear":"Blocked, and hidden in recent apps",shots,R.drawable.ic_m_screenshot,()->{setScreenshotsAllowed(!shots);render();});
         listHeader("Help");
         action("Report a problem",R.drawable.ic_m_flag,()->openReport("","settings"));
         Button out=action("Sign out…",R.drawable.ic_m_logout,()->{screen="signout_confirm";render();});out.setTextColor(Look.error);iconize(out,R.drawable.ic_m_logout,Look.error);
