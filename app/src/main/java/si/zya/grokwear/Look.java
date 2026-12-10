@@ -53,6 +53,8 @@ final class Look {
         int ar=(a>>16)&255,ag=(a>>8)&255,ab=a&255,br=(b>>16)&255,bg=(b>>8)&255,bb=b&255;
         return 0xff000000|Math.round(ar+(br-ar)*t)<<16|Math.round(ag+(bg-ag)*t)<<8|Math.round(ab+(bb-ab)*t);
     }
+    /** Each channel t of the way from a to b; alpha is taken from b. */
+    static int blend(int a,int b,float t){int r=Math.round(((a>>16)&255)+(((b>>16)&255)-((a>>16)&255))*t),g=Math.round(((a>>8)&255)+(((b>>8)&255)-((a>>8)&255))*t),bl=Math.round((a&255)+((b&255)-(a&255))*t);return (b&0xff000000)|(r<<16)|(g<<8)|bl;}
     static int alpha(int color,float a){return (Math.round(a*255)<<24)|(color&0xffffff);}
     /** WCAG contrast ratio of two opaque colours. */
     static double contrast(int a,int b){double la=luminance(a),lb=luminance(b);return (Math.max(la,lb)+.05)/(Math.min(la,lb)+.05);}
