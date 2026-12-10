@@ -6,11 +6,42 @@ Talk to any of your Grok Bots from your Wear OS watch. Hands-free, real-time voi
 
 > **Unofficial project.** Grok Wear is independent and is not affiliated with, endorsed by or sponsored by xAI or Cursor. Grok and Grok Bot are trademarks of xAI. See [NOTICE.md](NOTICE.md).
 
-## [⬇ Download the APK](https://github.com/maplenk/grok-wear/releases/latest)
+This repository is [Nova](https://github.com/hypernova256)'s fork of [maplenk/grok-wear](https://github.com/maplenk/grok-wear) by [@maplenk](https://github.com/maplenk). The app, its license, notices and the description below come from that project. [What this fork changes](#what-this-fork-changes) is the difference, taken from this fork's commits.
 
-**[Install guide](docs/INSTALL.md)** · about ten minutes, once, from a computer on the same Wi-Fi.
+## [⬇ Upstream APK](https://github.com/maplenk/grok-wear/releases/latest)
+
+That download is **upstream's** release. It does not include the changes in this fork. **[Install guide](docs/INSTALL.md)** · about ten minutes, once, from a computer on the same Wi-Fi.
+
+To run this fork, [build it from source](#build-from-source) and install `app/build/outputs/apk/release/app-release.apk` the same way.
 
 **Works on:** Wear OS 3+ (API 30+). Tested on Galaxy Watch, Pixel Watch and the Wear OS emulator.
+
+## What this fork changes
+
+This branch is upstream [0.7.6](https://github.com/maplenk/grok-wear/releases/tag/v0.7.6) plus the fork commits that are still different. Compared with [upstream `main`](https://github.com/maplenk/grok-wear/tree/main) (`6c3a4e8`):
+
+- **Grok Bot Tile.** A Tile beside the watch face. Talk opens a call with the Primary Bot (the same path as the assistant button, so it waits until the watch is unlocked). Pinned Bots open as chips, up to two of them, and All Bots opens the list. It reads only the roster already saved on the watch, and the app asks it to redraw when that roster or the pins change. The service label in the manifest is "Grok Bot".
+- **Edge buttons.** Talk, Send and the other bottom actions follow the round screen, 4 dp inside the bezel, instead of a wide pill floating above a flat black band. Pages scroll to the edge and fade out under the button. On a square screen the button stays a plain pill.
+- **Swipe back across text and buttons.** After each layout, single-line names, excerpts and button labels stop claiming sideways scrolls, so Wear OS swipe-to-dismiss works across them. They still stay on one line with an ellipsis.
+- **Sidebar sections.** When the account has the desktop app's sidebar sections, the Bot list uses those headings, in that order. The Primary Bot and pinned Bots are not repeated, empty sections are left out, and an account with no matching sections sees the list as before.
+- **The watch's UI font.** The theme and weighted labels use Google Sans Text (`google-sans-text`, and its medium and bold families), which is the Pixel Watch UI font. A watch without those families gets the default font at the same weight.
+- **Silent replies.** Settings → Silent replies plays the Bot's voice at zero volume, so a call shows captions and the watch does not speak. Audio still streams, so turn-taking and interruption stay as they are. It starts with the next call.
+- **Gateway event stream that keeps answering 404.** After three 404s in a row, the watch waits ten minutes before dialling the gateway's event stream again. Kicks during that wait are ignored. An account change still restarts at once. Bots that run on Grok's servers keep their own live stream.
+
+Two fork commits are not a remaining difference. The crown volume arc, and the crown and side keys following the stream the Bot's voice plays on, are the same patches upstream shipped in 0.7.5 (thanks, [@luinbytes](https://github.com/luinbytes)). Listing Bots from Grok's server when the sandbox gateway is gone is the same idea as upstream 0.7.3, which also retries a stale gateway once, keeps each gateway Bot's voice from the server list, and is what this branch uses.
+
+**Build and setup** are the same commands as upstream (JDK 17, Android SDK platform 36, `./gradlew :app:testDebugUnitTest :app:assembleRelease`). `app/build.gradle` also depends on Wear Tiles and ProtoLayout (`androidx.wear.tiles`, `androidx.wear.protolayout`, `androidx.concurrent:concurrent-futures`), already declared. The daily update check still reads [maplenk/grok-wear](https://github.com/maplenk/grok-wear)'s latest GitHub release, and compares that version with this build.
+
+### On the `redesign` branch, not in this build
+
+[`redesign`](https://github.com/hypernova256/grok-wear/tree/redesign) has further commits that are not part of this branch:
+
+- Material 3 colours (the watch face's dynamic palette on Wear OS 6, otherwise Wear's baseline dark scheme), curved time, a curved scroll indicator, list rows that shrink toward the round edges, and restyled settings, chat, call, history and welcome screens.
+- Quick replies (Yes, No, Thanks!, Tell me more and others) above dictation. A pick still opens the review screen before it is sent.
+- A Talk complication: one tap calls the Primary Bot, using the saved roster, and it updates with the Tile.
+- An inset Talk pill in place of the edge-hugging button; Settings → Screenshots (on by default; off blocks screenshots as before); Settings → Match watch sound (captions while the watch is on vibrate or mute); Reply and Talk on reply notices.
+- A vector launcher icon (a glossy white ball with two slanted pill eyes), folding a section by tapping its header, and hiding a Bot on this watch only.
+- A full-screen call face using the shipped keyframe clips, with Settings → Big face in calls to turn it off. Text-only calls keep the captioned layout.
 
 ## What it does
 
@@ -23,8 +54,11 @@ Talk to any of your Grok Bots from your Wear OS watch. Hands-free, real-time voi
 - **Sign in on your phone.** The watch shows a QR code; you approve the sign-in in your phone's browser. Nothing is typed on the watch. If Grok refuses the sign-in (the account, or your organisation's sign-in policy), the watch says so, with Sign in again and Try again.
 - **Pick any Bot.** Your Primary Bot sits at the top of Home, then your pinned Bots as big tiles, then the rest of your roster.
 - **Pinned Bots.** Hold a Bot to pin or unpin it, or use Pin on its page. Pins are your account's own list, shared with the official apps on your phone and desktop.
-- **Talk.** One tap starts a hands-free voice conversation. The Bot hears you through the watch microphone and answers through the watch speaker, with captions that follow along. Speak over it to interrupt. The Bot's voice follows the watch's media volume (call volume with a headset).
-- **Crown volume.** During a call, the crown changes the Bot's voice volume (media volume on the watch speaker, call volume with a headset), shown as an arc on the right edge, instead of scrolling the call screen and transcript; outside a call, it scrolls as before.
+- **Talk.** One tap starts a hands-free voice conversation. The Bot hears you through the watch microphone and answers through the watch speaker, with captions that follow along. Speak over it to interrupt. The Bot's voice follows the watch's media volume (call volume with a headset). Turn on Silent replies in Settings for captions only: the voice still plays, at zero volume, from the next call.
+- **Crown volume.** During a call, turning the crown (or pressing the side keys) changes the Bot's voice volume (media volume on the watch speaker, call volume with a headset), shown as an arc on the right edge, instead of scrolling the call screen and transcript. Outside a call it scrolls as before. Muting a call keeps its timer running and the Bot's face moving. *(Thanks, [@luinbytes](https://github.com/luinbytes).)*
+- **Edge buttons and swipe back.** Talk, Send and the other bottom actions follow the round screen. A swipe across a name, an excerpt or a button goes back.
+- **Grok Bot Tile.** From beside the watch face: Talk to the Primary Bot, open a pinned Bot, or open the list.
+- **Sidebar sections.** When your desktop sidebar has sections, the Bot list uses the same headings.
 - **Shared conversation.** Each Bot's page shows its recent chat. During a call the Bot can look up your chats, as in the official apps, and the call's transcript is saved back to the Bot's history.
 - **The Bot's own voice.** Calls use the voice, speed and language you chose for each Bot in the official apps.
 - **Follow-up in chat.** When you hang up, the Bot gets the same end-of-call note the official apps send, plus anything you asked for on the call. It can then finish the job in its chat on your phone or desktop.
@@ -32,7 +66,7 @@ Talk to any of your Grok Bots from your Wear OS watch. Hands-free, real-time voi
 - **Text messages.** Tap Message on a Bot's page, then dictate, type or draw. You review the text before it goes, and the chat shows Sending…, then Sent, then the Bot's reply. If the connection drops mid-send, the watch asks Grok whether the message arrived, as the phone app does, and shows Sent or Not sent. A message Grok never got is never sent again on its own: tap it to send it again. Prefer the newest message at the top? Turn on Newest first in Settings.
 - **Live updates.** While the app is open, new messages, unread counts and "Working…" appear as they happen, from the same live feed the official apps use. As in the official apps, a Bot with unread follow-up threads counts as unread.
 - **Needs you.** When a Bot is waiting for your answer, such as a question or a request for your OK, Home shows an orange "Needs you" under its name, or an orange dot on its pinned tile.
-- **Bots that run on Grok's servers.** Since Grok Bot 1.25 some Bots run on Grok's own servers rather than a sandbox. The watch reads, messages and calls them the way the phone app does: messages go straight to Grok, their unread counts, previews and "Working…" come from Grok's own live feed, and calls are saved to their history.
+- **Bots that run on Grok's servers.** Since Grok Bot 1.25 some Bots run on Grok's own servers rather than a sandbox. The watch reads, messages and calls them the way the phone app does: messages go straight to Grok, their unread counts, previews and "Working…" come from Grok's own live feed, and calls are saved to their history. If your Grok Bot gateway can't be reached, those Bots still load from Grok's servers, as in the phone app.
 - **Quick questions.** When a Bot asks you something with ready answers ("Allow" or "Don't allow"), its chat shows them as buttons: one tap answers, or pick several and tap Done when more than one applies, and ✕ dismisses the question. Your answer shows at once and, if Grok turns it down, the buttons come back. A waiting reply alert buzzes with the question. When the Bot then needs your phone itself (to read your phone's calendar, say), the chat says to answer on your phone.
 - **Requests for your OK.** When a Bot asks for your OK, its chat shows the request with Allow and Deny, and a waiting reply alert shows it too. "Always allow" sets a standing rule, so it stays on your phone.
 - **Bot phone calls.** When a Bot places a phone call for you, its chat shows the call as it happens, with End call and, when Grok offers it, Take over. If the person on the call asks something only you can answer, the chat shows the question with a countdown: Send dictates, types or draws your answer (with the Bot's suggestion one tap away), or Skip. If a reply alert is waiting for that Bot, the watch buzzes with the question.
@@ -41,7 +75,8 @@ Talk to any of your Grok Bots from your Wear OS watch. Hands-free, real-time voi
 - **Assistant button.** Hold the watch's assistant button (on a Galaxy Watch, the Home key; on a Pixel Watch, the crown) to call your main Bot, as the official app's assistant does on phones. It costs no battery and keeps no microphone open. You're offered it right after signing in, and it's in Settings; turning it on makes Grok Wear the watch's digital assistant in place of the current one.
 - **Report a problem.** A stuck Bot list, a call that stopped or dropped, and a sign-in problem each have a Report a problem button, also in Settings. It shows a QR code. Scan it with your phone to write an email to the developer, or open a new GitHub issue, with your watch model, the app version, the latest error and where in the app it happened, and a short log of recent Bot list loads and calls filled in. (Mail apps on Wear OS don't accept a drafted email from other apps, so it's sent from the phone.) **Send logs**, off by default and off again each time, uploads the full recent log to the developer's Sentry project when you turn it on and tap Send, and adds a Log ID to your message. Never chats, Bot names or account details. See [PRIVACY.md](PRIVACY.md).
 - **When Grok refuses your account,** the watch asks why, as the official apps do: a team that no longer applies is dropped, a rejected sign-in is renewed once, and otherwise Needs attention says what's wrong (a plan or free trial needed, a team admin to ask, privacy mode, setup to finish) with a QR code to Grok's page for it, and Sign in again. If Grok says the app's version is too old, the watch asks Grok's update server for the current one and carries on, so a Grok update doesn't need a new Grok Wear.
-- **When the Bot list is slow or stuck,** it shows how long it has been loading and over which network, and a failure says why. Details shows the recent attempts, with Report a problem one tap away. Nothing is sent from the watch.
+- **When the Bot list is slow or stuck,** it shows how long it has been loading and over which network, and a failure says why. If the watch can't reach Grok (say it's offline, or switching between Wi-Fi and your phone), it says so and tries again by itself. Details shows the recent attempts, with Report a problem one tap away. Nothing is sent from the watch.
+- **New versions.** Once a day, the watch checks [upstream's GitHub releases](https://github.com/maplenk/grok-wear/releases) for a higher version than this build. When one is out, the Bot list and Settings say so, with a QR code to that release. You can turn this off in Settings.
 
 ## Status and limits
 
@@ -54,7 +89,7 @@ This is an experimental client. It talks to Grok Bot's **private, undocumented c
 
 ## Build from source
 
-Requirements: JDK 17 and the Android SDK (platform 36). The Gradle wrapper pins its own version.
+Requirements: JDK 17 and the Android SDK (platform 36). The Gradle wrapper pins its own version. This fork uses the same commands. Its `app/build.gradle` also pulls in Wear Tiles and ProtoLayout for the Tile; those lines are already in the file.
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:assembleRelease
@@ -100,11 +135,13 @@ No. Grok Wear is independent and is not affiliated with, endorsed by or sponsore
 It uses a private, undocumented API, so it can. If Grok Bot changes that API, Grok Wear may stop working until it is updated.
 
 **Is it on the Play Store?**
-Planned, not yet. For now, install it from the [latest release](https://github.com/maplenk/grok-wear/releases/latest) using the [install guide](docs/INSTALL.md).
+Planned upstream, not yet. Upstream's build is the [latest release](https://github.com/maplenk/grok-wear/releases/latest), installed with the [install guide](docs/INSTALL.md). This fork is the source build described above.
 
 ## Contributing
 
 Bug reports, device reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Thanks to everyone who has contributed code, including [@luinbytes](https://github.com/luinbytes) (crown volume, muted calls).
 
 ## License
 

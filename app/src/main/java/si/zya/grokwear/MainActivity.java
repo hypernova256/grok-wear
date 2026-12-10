@@ -36,9 +36,19 @@ public final class MainActivity extends Activity {
     private boolean preview,previewMedia,visible,polling,simulated,scrollToEnd;
     private int epoch,previewEpoch,botRequest,navigation,activeRosterRequest;
     private boolean botsLoading,botSelectionPending,botsCached,rosterFetchActive;
+    /** Debug builds: this launch ignores the saved Bot list, as a fresh install would. */
+    private boolean freshList;
+    private String updateReturnScreen="bots";
     private long botsFetchedAtMs,lastBotRefreshAttemptElapsed;
     private static final long BOT_REFRESH_INTERVAL_MS=60000;
-    private boolean rosterRetryUsed;
+    /** Automatic Bot list retries since the last manual load: one with saved Bots, more while none are saved. */
+    private int rosterRetries;
+    private static final long[] ROSTER_RETRY_MS={15000,30000,60000};
+    /** The account couldn't load because Grok was out of reach: not the sign-in's fault, so it retries by itself. */
+    private boolean accountOffline;private int offlineRetries;
+    private static final long[] OFFLINE_RETRY_MS={5000,10000,20000,30000};
+    private final Runnable offlineRetry=this::retryOffline;
+    private void retryOffline(){if(visible&&accountOffline&&screen.equals("account_error"))recover();}
     private Runnable rosterRetry;
     private String settingsReturnScreen="bots";
     private static final java.util.concurrent.atomic.AtomicBoolean SIGN_OUT_ACTIVE=new java.util.concurrent.atomic.AtomicBoolean();
@@ -147,10 +157,18 @@ public final class MainActivity extends Activity {
             if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0){pendingOpenBot=openBotExtra(getIntent());noteAssist(getIntent());}
             // Debug builds: emulator tests open Settings without touching Home, whose Talk button starts a real call.
             if(BuildConfig.DEBUG&&"settings".equals(getIntent().getStringExtra("debug_screen"))){screen="settings";settingsReturnScreen="bots";}
+            // Debug builds: open on the Bot list (no chat opened, so nothing is marked read).
+            if(BuildConfig.DEBUG&&"bots".equals(getIntent().getStringExtra("debug_screen")))screen="bots";
             // Debug builds: asks GetSandAccessStatus with this sign-in and logs its answer ("Access: granted none").
             if(BuildConfig.DEBUG&&getIntent().getBooleanExtra("access_probe",false)){final BotAccount probing=account;final android.content.Context app=getApplicationContext();
                 worker.execute(()->{try{if(probing.accessProbe()==null)ProblemReport.event(app,"Access check: no answer");}catch(Exception failure){ProblemReport.note(app,"Access check",failure);}});}
             // Debug builds: one read-only GrokBotService List*/Get* request; logcat gets its reply's shape, never its values.
+            // Debug builds: checks before a release. gateway_down fails every gateway request as an outage would;
+            // fresh_list ignores the saved Bot list; pretend_update and update_check_now drive the update notice.
+            if(BuildConfig.DEBUG&&getIntent().getBooleanExtra("gateway_down",false))BotAccount.debugGatewayDown=true;
+            if(BuildConfig.DEBUG&&getIntent().getBooleanExtra("fresh_list",false))freshList=true;
+            if(BuildConfig.DEBUG&&getIntent().hasExtra("pretend_update"))UpdateCheck.debugPretend(this,getIntent().getStringExtra("pretend_update"));
+            if(BuildConfig.DEBUG&&getIntent().getBooleanExtra("update_check_now",false))UpdateCheck.debugForget(this);
             if(BuildConfig.DEBUG&&getIntent().hasExtra("gateway_probe")){final BotAccount probing=account;final String body=getIntent().getStringExtra("gateway_probe");
                 worker.execute(()->{try{android.util.Log.i("GrokWearProbe","gateway "+probing.gatewayProbe(new JSONObject(body)));}catch(Exception failure){android.util.Log.i("GrokWearProbe","gateway failed: "+failure.getMessage());}});}
             if(BuildConfig.DEBUG&&getIntent().hasExtra("replay_rows"))ServerEvents.debugReplay=Math.max(0,Math.min(20,getIntent().getIntExtra("replay_rows",0)));
@@ -226,8 +244,8 @@ public final class MainActivity extends Activity {
         assistUntil=0;talk();
     }
     private static String openBotExtra(Intent intent){String id=intent==null?null:intent.getStringExtra(ReplyAlertService.OPEN_BOT);return id==null||id.length()>512?"":id;}
-    @Override protected void onResume(){super.onResume();visible=true;for(BotAvatarView face:avatars)face.running(true);if(waveform!=null)waveform.running(true);if(isCall()){main.removeCallbacks(callClock);main.post(callClock);}
-        if(!preview){VoiceService.addListener(voiceListener);EventStream.add(this,live);if(SIGN_OUT_ACTIVE.get()){screen="signout_confirm";render();main.removeCallbacks(signOutObserver);main.post(signOutObserver);return;}if(awaitingMicrophonePermission&&!pendingTalkCurrent())clearPendingTalk();rosterRetryUsed=false;
+    @Override protected void onResume(){super.onResume();visible=true;if(!preview)UpdateCheck.maybeCheck(this,()->{if(visible&&(screen.equals("bots")||screen.equals("settings")))render();});for(BotAvatarView face:avatars)face.running(true);if(waveform!=null)waveform.running(true);if(isCall()){main.removeCallbacks(callClock);main.post(callClock);}
+        if(!preview){VoiceService.addListener(voiceListener);EventStream.add(this,live);if(SIGN_OUT_ACTIVE.get()){screen="signout_confirm";render();main.removeCallbacks(signOutObserver);main.post(signOutObserver);return;}if(awaitingMicrophonePermission&&!pendingTalkCurrent())clearPendingTalk();rosterRetries=0;
             // The assistant button during a call just shows the call; after one ends, it starts the next from the Bot page.
             if(pendingAssist&&(VoiceService.snapshot().active||isCall()))pendingAssist=false;
             else if(pendingAssist&&(screen.equals("done")||screen.equals("dropped")||screen.equals("error"))){screen="ready";safeError="";}
@@ -252,6 +270,7 @@ public final class MainActivity extends Activity {
         if(screen.equals("report")){screen=reportReturnScreen;render();return;}
         if(screen.equals("bot_details")){screen="bots";render();return;}
         if(screen.equals("settings")){leaveSettings();return;}
+        if(screen.equals("update")){screen=updateReturnScreen;render();return;}
         if(screen.equals("history_detail")){screen="history";render();return;}
         if(screen.equals("bot_actions")){closeBotActions();return;}
         if(screen.equals("reader")){closeReader();return;}
@@ -375,6 +394,7 @@ public final class MainActivity extends Activity {
             case "account_error":accountError();break;
             case "access_link":accessLink();break;
             case "settings":settings();break;
+            case "update":update();break;
             case "alerts_setup":alertsSetup();break;
             case "button_setup":buttonSetup();break;
             case "report":report();break;
@@ -451,17 +471,23 @@ public final class MainActivity extends Activity {
         if(!pinned.isEmpty())markPinHintDone();
         if(primary!=null){FrameLayout.LayoutParams scroll=(FrameLayout.LayoutParams)currentScroll.getLayoutParams();scroll.topMargin=0;currentScroll.setLayoutParams(scroll);body.setPadding(0,0,0,dp(24));scrollBehindEdge();FrameLayout hero=new FrameLayout(this);body.addView(hero,new LinearLayout.LayoutParams(-1,dp(side-67)));
             // With no pins yet, the hero moves up to make room for one hint line.
-            boolean hint=pinned.isEmpty()&&!pinHintDone()&&(preview||botsCached);int lift=hint?18:0;
+            // A newer Grok Wear takes the hint line, so it shows without scrolling past every Bot.
+            String update=preview?"":UpdateCheck.available(this);
+            boolean hint=!update.isEmpty()||pinned.isEmpty()&&!pinHintDone()&&(preview||botsCached);int lift=hint?18:0;
             BotAvatarView face=new BotAvatarView(this);applyAvatar(face,primary.optString("name"),primary);face.state("ready",WHITE,0);face.running(visible);avatars.add(face);face.setContentDescription(primary.optString("name")+", Primary Bot"+(primary.optBoolean("awaiting")?", needs you":"")+". Open chat");face.setOnClickListener(v->{navigation++;primaryAction(primary,false);});int faceSize=compactHero()?48:64;FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(dp(faceSize),dp(faceSize),Gravity.TOP|Gravity.CENTER_HORIZONTAL);fp.topMargin=dp((compactHero()?30:side*.34f-32)-lift);hero.addView(face,fp);
             TextView star=text("★",16,WHITE);GradientDrawable badge=shape(0xffff9800,12);badge.setStroke(dp(2),Color.BLACK);star.setBackground(badge);star.setContentDescription("Primary Bot");FrameLayout.LayoutParams st=new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.TOP|Gravity.CENTER_HORIZONTAL);st.leftMargin=dp(22);st.topMargin=fp.topMargin+dp(faceSize-21);hero.addView(star,st);
             TextView name=text(primary.optString("name"),getResources().getConfiguration().fontScale>1.2f?12:16,WHITE);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(dp(side*.76f),dp(22),Gravity.TOP|Gravity.CENTER_HORIZONTAL);np.topMargin=dp((compactHero()?80:side*.535f-11)-lift);hero.addView(name,np);TextView sub=text(MessageText.plain(primary.optString("lastMessagePreview","Ready to talk")),compactHero()?11:12,SECONDARY);sub.setTag("bot_excerpt");if(primary.optBoolean("awaiting")){sub.setText(needsYou(MessageText.plain(primary.optString("lastMessagePreview",""))));sub.setTag("bot_status");}sub.setSingleLine(true);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);FrameLayout.LayoutParams xp=new FrameLayout.LayoutParams(dp(side*.76f),dp(20),Gravity.TOP|Gravity.CENTER_HORIZONTAL);xp.topMargin=dp(Math.min(side-88,side*.615f-10)-lift);hero.addView(sub,xp);
-            if(hint){TextView line=text("Hold a Bot to pin it",12,SECONDARY);line.setCompoundDrawablesRelativeWithIntrinsicBounds(new PinGlyph(SECONDARY,12,false,false),null,null,null);line.setCompoundDrawablePadding(dp(4));FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-2,dp(18),Gravity.TOP|Gravity.CENTER_HORIZONTAL);hp.topMargin=xp.topMargin+dp(22);hero.addView(line,hp);}
+            if(hint){TextView line;if(update.isEmpty()){line=text("Hold a Bot to pin it",12,SECONDARY);line.setCompoundDrawablesRelativeWithIntrinsicBounds(new PinGlyph(SECONDARY,12,false,false),null,null,null);line.setCompoundDrawablePadding(dp(4));}
+                else{line=text("Grok Wear "+update+" is out ›",12,WHITE);line.setContentDescription("Grok Wear "+update+" is out. Open for the download");line.setOnClickListener(v->openUpdate("bots"));}
+                FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(-2,dp(18),Gravity.TOP|Gravity.CENTER_HORIZONTAL);hp.topMargin=xp.topMargin+dp(22);hero.addView(line,hp);}
             Button talk=button("Talk to "+primary.optString("name","your Primary Bot"),()->primaryAction(primary,true));styleHomeTalk(talk,primary.optString("name","your Primary Bot"));talk.setTag("home_primary_talk");talk.setTextColor(Color.BLACK);talk.setBackground(edgeShape(WHITE));talk.setEnabled(!historyStaging()&&!botSelectionPending);FrameLayout.LayoutParams ep=edgeParams();root.addView(talk,ep);
             LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);list.setPadding(dp(side*.12f),dp(10),dp(side*.12f),0);body.addView(list,new LinearLayout.LayoutParams(-1,-2));body=list;
             if(!pinned.isEmpty())pinnedGrid(pinned);
             // Every other Bot pinned: no empty "Bots" header. With desktop sections, each section has its own.
             if((pinned.isEmpty()||bots.length()-1>pinned.size())&&sectionGroups(primary,pinned)==null)label("Bots",17,WHITE);
         }else{TextView title=label("Bots",17,WHITE);title.setTypeface(font(600));
+            String update=preview?"":UpdateCheck.available(this);
+            if(!update.isEmpty())action("Grok Wear "+update+" is out",()->openUpdate("bots"));
             if(pickToCall)label("Choose a Bot to call",12,WHITE);
             else if(!preview&&preferencesKnown&&bots.length()>0)label("No main Bot. Choose one in the Grok Bot app on your phone.",12,SECONDARY);
             gap(8);if(!pinned.isEmpty())pinnedGrid(pinned);}
@@ -504,6 +530,20 @@ public final class MainActivity extends Activity {
     }
     /** A desktop sidebar section's name above its Bots, styled like the "Pinned" heading. */
     private void sectionHeading(String name){TextView heading=label(name,12,SECONDARY);heading.setTypeface(font(500));heading.setAccessibilityHeading(true);heading.setSingleLine(true);heading.setEllipsize(android.text.TextUtils.TruncateAt.END);((LinearLayout.LayoutParams)heading.getLayoutParams()).topMargin=dp(10);}
+    private void openUpdate(String from){updateReturnScreen=from;screen="update";render();}
+    /** A newer Grok Wear: a code for the phone to open its release page, where the download and notes are. */
+    private void update(){
+        String version=UpdateCheck.available(this);
+        title(version.isEmpty()?"Grok Wear is up to date":"Grok Wear "+version);
+        if(!version.isEmpty()){
+            android.util.DisplayMetrics shape=getResources().getDisplayMetrics();gap(3);
+            ImageView code=new ImageView(this);code.setContentDescription("QR code for Grok Wear "+version+" on GitHub");
+            int size=drawDenseQr(code,UpdateCheck.page(version),(int)(Math.min(shape.heightPixels,shape.widthPixels)*.6f));
+            body.addView(code,new LinearLayout.LayoutParams(size,size));gap(4);
+            label("Scan with your phone for the download and what’s new. Install it over this version the way you installed it. Your sign-in and settings stay.",12,SECONDARY);
+        }
+        action("Back",()->{screen=updateReturnScreen;render();});
+    }
     private void botChip(String name,int accent,Runnable action){botChip(name,accent,action,null);}
     private void botChip(String name,int accent,Runnable action,JSONObject metadata){
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(10),0,dp(10),0);row.setBackground(shape(CARD_ROW,25));row.setClickable(true);row.setFocusable(true);row.setContentDescription(name);row.setOnClickListener(v->{navigation++;action.run();});row.setEnabled(!botSelectionPending);
@@ -520,7 +560,8 @@ public final class MainActivity extends Activity {
         if(awaiting||!second.isEmpty()){TextView sub=text(second,12,working&&!awaiting?GREEN:SECONDARY);if(awaiting)sub.setText(needsYou(previewText.isEmpty()?"":MessageText.plain(previewText)));
             sub.setTag(awaiting||working?"bot_status":"bot_excerpt");sub.setSingleLine(true);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);sub.setGravity(Gravity.START);names.addView(sub,new LinearLayout.LayoutParams(-1,-2));}
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(0,-2,1);np.leftMargin=dp(8);row.addView(names,np);
-        if(hasUnread){View badge=unreadBadge(unread);LinearLayout.LayoutParams ub=new LinearLayout.LayoutParams(-2,dp(unread>0?18:8));ub.leftMargin=dp(4);row.addView(badge,ub);}
+        // The dot needs a fixed width: a plain View that wraps its content takes all the room left, hiding the name.
+        if(hasUnread){View badge=unreadBadge(unread);LinearLayout.LayoutParams ub=new LinearLayout.LayoutParams(unread>0?-2:dp(8),dp(unread>0?18:8));ub.leftMargin=dp(4);row.addView(badge,ub);}
         row.setContentDescription(name+(awaiting?", needs you":"")+(working?", working":"")+(unread>0?", "+unread+" unread":hasUnread?", unread":""));
         if(selected){TextView check=text("✓",16,BLUE);check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(check,new LinearLayout.LayoutParams(dp(20),-2));}
         if(metadata!=null&&!metadata.optString("id","").isEmpty()&&!isPrimaryId(metadata.optString("id")))row.setOnLongClickListener(v->{openBotActions(metadata);return true;});
@@ -1338,7 +1379,7 @@ public final class MainActivity extends Activity {
         shownCaption=null;shownMuteColor=0;shownStatusSize=0;
         FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)currentScroll.getLayoutParams();sp.topMargin=0;sp.bottomMargin=dp(62);currentScroll.setLayoutParams(sp);body.setPadding(0,0,0,dp(24));
         callStage=new FrameLayout(this);body.addView(callStage,new LinearLayout.LayoutParams(-1,dp(side-62)));callCompact=!caption.isEmpty();
-        orb=new BotAvatarView(this);avatars.add(orb);applyAvatar(orb,botName,selectedMetadata);orb.state(screen,accent(),0);orb.running(visible);orb.setOnClickListener(v->{if(preview){screen="listening";caption="";updateCallText();}else VoiceService.interrupt(this);});
+        orb=new BotAvatarView(this);avatars.add(orb);applyAvatar(orb,botName,selectedMetadata);orb.state(CallFace.orb(screen,preview?"":VoiceService.snapshot().state,preview),accent(),0);orb.running(visible);orb.setOnClickListener(v->{if(preview){screen="listening";caption="";updateCallText();}else VoiceService.interrupt(this);});
         int faceSize=callCompact?44:64;FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(dp(faceSize),dp(faceSize),Gravity.TOP|Gravity.CENTER_HORIZONTAL);fp.topMargin=dp(side*(callCompact?.25f:.34f)-faceSize/2f);callStage.addView(orb,fp);
         callBot=text(botName,getResources().getConfiguration().fontScale>1.2f?12:15,WHITE);callBot.setTypeface(font(600));callBot.setSingleLine(true);callBot.setEllipsize(android.text.TextUtils.TruncateAt.END);callBot.setContentDescription("Current Bot: "+botName);placeCall(callBot,callCompact?.385f:.535f,22);
         LinearLayout status=new LinearLayout(this);status.setGravity(Gravity.CENTER);waveform=new WaveformView(this);waveform.setColor(accent());waveform.running(visible);status.addView(waveform,new LinearLayout.LayoutParams(dp(36),dp(18)));callStatus=text("",13,SECONDARY);callStatus.setSingleLine(true);callStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams statusText=new LinearLayout.LayoutParams(-2,-2);statusText.leftMargin=dp(10);status.addView(callStatus,statusText);placeCall(status,callCompact?.47f:.615f,22);
@@ -1379,7 +1420,8 @@ public final class MainActivity extends Activity {
     private void updateCallText(){
         if(callBot!=null&&!android.text.TextUtils.equals(callBot.getText(),botName))callBot.setText(botName);
         VoiceService.Snapshot snap=preview?null:VoiceService.snapshot();String phase=preview?screen:snap.state.toLowerCase(java.util.Locale.ROOT);
-        if(callStatus!=null){String status=phase.equals("connecting")?(preview?"Calling…":snap.syncStatus.equals("Loading shared history")?"Loading chat…":"Connecting…"):phase.equals("reconnecting")?(preview?"Calling…":"Reconnecting…"):phase.equals("ending")?"Ending…":duration(preview?previewElapsed():snap.elapsedMs);if(phase.equals("muted"))status="Muted · "+status;if(phase.equals("paused"))status="Paused · "+status;long elapsed=preview?previewElapsed():snap.elapsedMs;long budgetElapsed=preview?previewElapsed():snap.deadlineElapsedMs>0?300000-Math.max(0,snap.deadlineElapsedMs-android.os.SystemClock.elapsedRealtime()):0;String warning=callLimitNotice(budgetElapsed);
+        long callMs=preview?previewElapsed():CallElapsed.millis(snap.liveStartedAt,snap.elapsedMs,android.os.SystemClock.elapsedRealtime());
+        if(callStatus!=null){String status=phase.equals("connecting")?(preview?"Calling…":snap.syncStatus.equals("Loading shared history")?"Loading chat…":"Connecting…"):phase.equals("reconnecting")?(preview?"Calling…":"Reconnecting…"):phase.equals("ending")?"Ending…":duration(callMs);if(phase.equals("muted"))status="Muted · "+status;if(phase.equals("paused"))status="Paused · "+status;long elapsed=callMs;long budgetElapsed=preview?previewElapsed():snap.deadlineElapsedMs>0?300000-Math.max(0,snap.deadlineElapsedMs-android.os.SystemClock.elapsedRealtime()):0;String warning=callLimitNotice(budgetElapsed);
             boolean showLimit=!warning.isEmpty()&&!phase.equals("connecting")&&!phase.equals("reconnecting")&&!phase.equals("ending");
             if(showLimit)status=(phase.equals("muted")?"Muted · ":phase.equals("paused")?"Paused · ":"")+duration(elapsed)+" · "+warning;
             // Snapshots arrive many times a second; only touch views whose content changed.
@@ -1731,6 +1773,12 @@ public final class MainActivity extends Activity {
         boolean silent=NativeAudio.silentReplies(this);
         Button quiet=action("Silent replies: "+(silent?"On":"Off"),()->{NativeAudio.setSilentReplies(this,!silent);render();});quiet.setContentDescription("Silent replies, "+(silent?"on":"off")+". Double-tap to turn "+(silent?"off":"on"));
         label(silent?"Calls show the Bot’s replies as text. Its voice stays muted. Starts with your next call.":"The Bot speaks its replies on calls.",12,SECONDARY);gap(8);
+        boolean checking=UpdateCheck.enabled(this);String update=preview?"":UpdateCheck.available(this);
+        Button updates=action("Update check: "+(checking?"On":"Off"),()->{UpdateCheck.setEnabled(this,!checking);if(!checking)UpdateCheck.maybeCheck(this,()->{if(visible&&screen.equals("settings"))render();});render();});
+        updates.setContentDescription("Check for new Grok Wear versions, "+(checking?"on":"off")+". Double-tap to turn "+(checking?"off":"on"));
+        label(!checking?"Grok Wear won’t look for new versions.":update.isEmpty()?"Once a day, asks GitHub whether a newer Grok Wear is out. Nothing about you is sent.":"Grok Wear "+update+" is out.",12,SECONDARY);
+        if(!update.isEmpty())action("Get Grok Wear "+update,()->openUpdate("settings"));
+        gap(8);
         boolean button=buttonOn();
         Button hold=action("Assistant button: "+(button?"On":"Off"),()->toggleButton());hold.setContentDescription("Assistant button, "+(button?"on":"off")+". Double-tap to open the watch’s assistant settings");
         String target=assistTarget(preview?null:primaryBot());
@@ -1805,6 +1853,12 @@ public final class MainActivity extends Activity {
     private void recover(){if(preview){setPreviewScreen("ready");}else{safeError="";accountLink="";GrokAuthCore.releaseHold();loadAccount();}}
     /** Needs attention: what Grok said, where to fix it on the phone, and a way to start over. */
     private void accountError(){
+        if(accountOffline&&!preview){
+            title("Can’t reach Grok");label(safeError,14,SECONDARY);label("Trying again by itself.",12,SECONDARY);gap(9);
+            String detail=safeError;action("Report a problem",()->openReport("Can’t reach Grok: "+detail,"account_error"));
+            action("Back",()->goHome());edgeAction("Try again",()->recover());
+            return;
+        }
         title("Needs attention");label(safeError,14,SECONDARY);gap(9);
         if(!accountLink.isEmpty())action("Open on phone",()->{screen="access_link";render();});
         if(!preview)action("Sign in again",()->signInAgain());
@@ -1840,7 +1894,8 @@ public final class MainActivity extends Activity {
         if(s.active){if(!micTicked&&!s.state.equals("Connecting")&&!s.state.equals("Ending")){micTicked=true;root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}botName=s.botName.isEmpty()?botName:s.botName;caption=s.caption;captionLine=s.captionLine;speaker=s.speaker;screen=s.muted?"muted":s.state.toLowerCase(java.util.Locale.ROOT);if(!isCall())screen="connecting";}
         else{safeError=s.error;screen="Call dropped".equals(s.state)?"dropped":s.error.isEmpty()?(java.util.Set.of("connecting","listening","thinking","speaking","muted","paused","reconnecting","done").contains(previous)?"ready":"ready"):"error";caption="";captionLine="";}
         if(isCall()&&isCallScreen(previous)&&orb!=null){
-            syncCallVolume();orb.state(screen,accent(),screen.equals("speaking")?s.outputLevel:s.inputLevel);updateCallText();
+            syncCallVolume();String face=CallFace.orb(screen,s.state,false);
+            orb.state(face,accent(),face.equals("speaking")?s.outputLevel:s.inputLevel);updateCallText();
         }else render();
     }
     private boolean isCallScreen(String value){return java.util.Set.of("connecting","listening","thinking","speaking","muted","paused","reconnecting").contains(value);}
@@ -1856,18 +1911,21 @@ public final class MainActivity extends Activity {
      * phone can fix it; a generic line only for errors from the platform or the network stack.
      */
     private void showSafeError(){showSafeError(null);}
-    private void showSafeError(Throwable failure){polling=false;main.removeCallbacks(pollTick);
+    private void showSafeError(Throwable failure){polling=false;main.removeCallbacks(pollTick);main.removeCallbacks(offlineRetry);
         GrokCore.Failure refused=failure instanceof GrokCore.Failure?(GrokCore.Failure)failure:null;
         accountLink=refused==null?"":refused.link;
         safeError=refused!=null&&refused.getMessage()!=null&&!refused.getMessage().isEmpty()?refused.getMessage()
             :"Couldn’t reach Grok. Check the watch’s connection, then try again.";
+        // Out of reach (the watch offline, or its network switching): try again by itself, further apart each time.
+        accountOffline=failure!=null&&(refused==null||GrokAuthCore.OFFLINE.equals(refused.code));
+        if(accountOffline)main.postDelayed(offlineRetry,OFFLINE_RETRY_MS[Math.min(offlineRetries++,OFFLINE_RETRY_MS.length-1)]);else offlineRetries=0;
         screen="account_error";render();}
     private boolean accountResultCurrent(int route){
         if(route!=navigation)return false;
         if(VoiceService.snapshot().active){renderVoice();return false;}
         return true;
     }
-    private void clearBotCache(){cancelRosterRetry();preferencesKnown=false;pickToCall=false;rosterRetryUsed=false;clearPendingTalk();receiptIdentity="";receiptSync="";receiptElapsed=0;receiptRefreshPending=false;clearHistory();botRequest++;botsLoading=false;rosterFetchActive=false;activeRosterRequest=0;bots=new JSONArray();botPreferences=new JSONObject();botsCached=false;botsFetchedAtMs=0;lastBotRefreshAttemptElapsed=0;botsAccountBinding="";selectedMetadata=new JSONObject();botName="Your Bot";GrokTileService.refresh(this);}
+    private void clearBotCache(){cancelRosterRetry();preferencesKnown=false;pickToCall=false;rosterRetries=0;clearPendingTalk();receiptIdentity="";receiptSync="";receiptElapsed=0;receiptRefreshPending=false;clearHistory();botRequest++;botsLoading=false;rosterFetchActive=false;activeRosterRequest=0;bots=new JSONArray();botPreferences=new JSONObject();botsCached=false;botsFetchedAtMs=0;lastBotRefreshAttemptElapsed=0;botsAccountBinding="";selectedMetadata=new JSONObject();botName="Your Bot";GrokTileService.refresh(this);}
     private void acceptAccountBot(JSONObject bot){
         // A resumed detail belongs to its captured account, Bot and viewer conversation.
         String session=bot.optBoolean("viewerIsOwner",true)?"":bot.optString("viewerSessionId","");
@@ -1892,7 +1950,7 @@ public final class MainActivity extends Activity {
             },value->{
                 if(!accountResultCurrent(route)||!binding.equals(value.optString("identity")))return;
                 JSONObject cached=value.getJSONObject("roster");
-                if(cached.optBoolean("present")&&(!botsCached||cached.optLong("fetchedAtMs")>=botsFetchedAtMs)){
+                if(cached.optBoolean("present")&&!freshList&&(!botsCached||cached.optLong("fetchedAtMs")>=botsFetchedAtMs)){
                     bots=cached.getJSONArray("bots");botPreferences=cached.getJSONObject("preferences");botsCached=true;botsFetchedAtMs=cached.optLong("fetchedAtMs");
                 }
                 JSONObject bot=value.getJSONObject("bot");acceptAccountBot(bot);
@@ -1914,11 +1972,12 @@ public final class MainActivity extends Activity {
         else{safeError="Sign-in needs attention. Start a new sign-in.";screen="account_error";render();}
     });}
     private void openBotPicker(){
+        accountOffline=false;offlineRetries=0;main.removeCallbacks(offlineRetry);
         if(!preview&&VoiceService.snapshot().active){renderVoice();return;}
         screen="bots";render();if(!preview)refreshBots(false);
     }
     private String accountIdentity(JSONObject state){return state.optString("account_key","")+"/"+state.optString("auth_generation","");}
-    private void loadBots(){rosterRetryUsed=false;cancelRosterRetry();refreshBots(true);}
+    private void loadBots(){rosterRetries=0;cancelRosterRetry();refreshBots(true);}
     private void refreshBots(boolean explicit){
         if(preview||botSelectionPending)return;
         if(VoiceService.snapshot().active){renderVoice();return;}
@@ -1952,7 +2011,7 @@ public final class MainActivity extends Activity {
                 if(!expected.equals(accountIdentity(account.authState())))return;
                 main.post(()->applyBotPreferences(request,expected,prefs));
             }catch(Exception optionalUnavailable){}});
-        }catch(Exception failure){ProblemReport.note(getApplicationContext(),"Bot list",failure,"after "+ProblemReport.seconds(android.os.SystemClock.elapsedRealtime()-elapsed)+" · "+ProblemReport.network(getApplicationContext()));String why=ProblemReport.code(failure);
+        }catch(Exception failure){ProblemReport.note(getApplicationContext(),"Bot list",failure,"after "+ProblemReport.seconds(android.os.SystemClock.elapsedRealtime()-elapsed)+" · "+ProblemReport.network(getApplicationContext()));String why=ProblemReport.offline(failure)?"offline":ProblemReport.code(failure);
             GrokCore.Failure refused=failure instanceof GrokCore.Failure?(GrokCore.Failure)failure:null;
             main.post(()->{if(activeRosterRequest==request)rosterFetchActive=false;
                 // A dropped stale team changed the account binding: load the account again under the new one.
@@ -1980,8 +2039,10 @@ public final class MainActivity extends Activity {
         if(!currentBotRefresh(request,expected))return;botsLoading=false;refreshShown=false;why=why.isEmpty()?"":" ("+why+")";
         // Keep saved rows usable. One foreground retry can recover a transient slow link.
         botListError=botsCached?"Showing saved Bots"+why:"Bots aren’t available yet"+why+". Trying again shortly.";renderBotListPreservingScroll();
-        if(!rosterRetryUsed&&visible&&screen.equals("bots")){
-            rosterRetryUsed=true;rosterRetry=()->{rosterRetry=null;if(visible&&screen.equals("bots")&&currentBotRefresh(request,expected)&&!botSelectionPending&&!VoiceService.snapshot().active)refreshBots(true);};main.postDelayed(rosterRetry,15000);
+        // Nothing saved yet (a first sign-in, say on a flaky connection): a few tries, further apart, before giving up.
+        int allowed=botsCached?1:ROSTER_RETRY_MS.length;
+        if(rosterRetries<allowed&&visible&&screen.equals("bots")){
+            long delay=ROSTER_RETRY_MS[rosterRetries];rosterRetries++;rosterRetry=()->{rosterRetry=null;if(visible&&screen.equals("bots")&&currentBotRefresh(request,expected)&&!botSelectionPending&&!VoiceService.snapshot().active)refreshBots(true);};main.postDelayed(rosterRetry,delay);
         }else if(!botsCached){botListError="Bots aren’t available yet"+why+". Try again later.";renderBotListPreservingScroll();}
     }
     private void cancelRosterRetry(){if(rosterRetry!=null)main.removeCallbacks(rosterRetry);rosterRetry=null;}
